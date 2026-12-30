@@ -1,4 +1,4 @@
- # Product Analytics Engine | Funnel & Cohort Analysis
+ # Product Analytics | Funnel & Cohort Analysis
 
 A cosmetics store wants to know what happens after a shopper adds a product to the cart. How often does the shopper buy during the same visit? Which shoppers generate the most activity? Would a simpler checkout or a reminder be worth testing?
 
