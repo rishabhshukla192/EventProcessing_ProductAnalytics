@@ -1,373 +1,199 @@
+ # Product Analytics Engine | Funnel & Cohort Analysis
 
-# Credit Card Spend & Customer Analytics
+A cosmetics store wants to know what happens after a shopper adds a product to the cart. How often does the shopper buy during the same visit? Which shoppers generate the most activity? Would a simpler checkout or a reminder be worth testing?
 
- 
+This project uses **Python, Pandas and SQLite** to answer the first two questions and design experiments for the third. It covers five months of shopping activity, from October 2019 through February 2020.
 
-## Project Overview
+## Key findings
 
-An end-to-end financial analytics project leveraging **Microsoft SQL Server, Power BI, Power Query, and DAX** to analyze credit card spending, customer behavior, and financial performance.
+| Business question | Result from the supplied sample |
+| --- | --- |
+| How often did a purchase follow a cart addition in the same visit? | **12.54%** of visits with a cart addition, or 4,088 out of 32,598 |
+| How often did a visit with a product view complete the full View → Cart → Purchase sequence? | **2.33%** of visits with a view, or 3,299 out of 141,487 |
+| Which group generated the most activity? | Shoppers who added to a cart but had no observed purchase accounted for **20.8% of users** and **52.8% of interactions**. |
 
-The project integrates financial and demographic datasets to identify high-value customer segments, spending patterns, geographical trends, and business growth opportunities.
+**Recommended next step.** Check how many of these shoppers returned and bought later. A shopper who finishes an order the next day might have bought without a discount. The sampled visits alone cannot establish how often that happens.
 
-The extended analysis covers **10,293 customers and 667K+ aggregated credit card transactions**.
+[Sample](#1-from-raw-data-to-shopping-visits) · [Funnel](#2-where-do-shoppers-leave-the-funnel) · [Cohorts](#3-which-shoppers-generate-the-most-activity) · [Pipeline](#4-how-the-data-pipeline-works) · [Run the project](#5-how-to-reproduce-the-results) · [Experiments](#6-what-should-the-product-team-test)
 
----
+## 1. From raw data to shopping visits
 
-## Key Findings
+The original dataset is described as approximately **2.5 GB and 20 million or more event records** across five monthly CSV files. The repository includes a smaller sample that can be analyzed without downloading those files.
 
-- **667,234 transactions** representing 45.53 million in total customer spending after incremental data integration.
-- **10.98 million** in combined annual fees and interest income.
-- **Blue credit cards** accounted for approximately 83% of spending in the original dataset.
-- **Bills** emerged as the leading expenditure category by the dashboard's combined financial metric.
-- **Business professionals** contributed the highest combined financial value among occupational segments.
-- **Texas, New York, and California** emerged as leading geographical markets.
+| Unit | Count in the sample | What it means |
+| --- | ---: | --- |
+| Events | 676,993 | Individual recorded actions, such as viewing or adding a product |
+| Users | 116,703 | Distinct shopper IDs |
+| Session IDs | 149,977 | Distinct values of `user_session`, as counted by the original SQL script |
+| Visits | 149,988 | Distinct combinations of `user_id` and `user_session` |
+| Products | 39,581 | Distinct product IDs |
 
----
+**Why distinguish a session ID from a visit?** Eleven session IDs each appear under two different user IDs. The ordered funnel keeps these users separate so that one person's cart addition cannot be paired with another person's purchase.
 
-## Dashboard Previews
+### A simple example
 
-### 1. Credit Card Transaction Dashboard
+Imagine two shoppers making three visits. The events in each row appear in time order.
 
-![Transaction Dashboard](Dashboard./CC_Transactions_Dashboard.png)
+| Visit | Shopper | Recorded actions | Did a purchase follow a cart addition in this visit? |
+| --- | --- | --- | --- |
+| 1 | Asha | View → Cart → Cart → Purchase | Yes |
+| 2 | Neha | View → Cart | No |
+| 3 | Neha | Purchase | No cart addition in this visit |
 
-**Key features:**
+Asha added products twice. That counts as **two cart events** but only **one visit with cart activity**.
 
-- Financial KPI cards and transaction volumes.
-- Quarterly performance and spending trends.
-- Card category-wise financial performance.
-- Expenditure and payment mode analysis.
-- Interactive filters and cross-filtering.
+Two visits included a cart addition and two included a purchase. The counts are equal, yet only one of the two cart visits led to a purchase in the same visit. The conversion rate is **1 ÷ 2 = 50%**.
 
-### 2. Credit Card Customer Dashboard
+Neha's visits also show why sampling matters. If only visit 2 were selected, the analysis would classify her as a shopper with cart activity and no observed purchase. Including visit 3 changes her classification to buyer.
 
-![Customer Dashboard](Dashboard./CC_Customer_Dashboard.png)
+## 2. Where do shoppers leave the funnel?
 
-**Key features:**
+A **funnel** tracks how many visits reach each step in a defined order. [`ordered_funnel.sql`](ordered_funnel.sql) checks event times within each visit. Other actions can occur between steps.
 
-- Weekly financial performance trends.
-- Customer segmentation by age, gender, and income.
-- Occupation and geographical analysis.
-- Education and marital status analysis.
-- Customer satisfaction monitoring.
+| Stage reached in order | Visits | Conversion from previous stage | Share of visits with a view |
+| --- | ---: | ---: | ---: |
+| Viewed a product | 141,487 | — | 100% |
+| Added to cart after a view | 23,986 | 16.95% | 16.95% |
+| Purchased after that cart addition | 3,299 | 13.75% | 2.33% |
 
-> The dashboard previews represent the original dataset. The extended SQL analysis incorporates additional customer and financial records.
+Of the 23,986 visits that progressed from a view to a cart addition, **20,687 had no later purchase recorded during that visit**. The logs capture where the recorded sequence stops. They do not reveal why the shopper stopped.
 
----
+### Why are there two cart conversion rates?
 
-## Business Objectives
+- **13.75%** answers “After a shopper viewed a product and then added to the cart, how often did a purchase follow?” It uses 3,299 ÷ 23,986.
+- **12.54%** answers “Across all visits with a cart addition, how often did a purchase follow?” It uses 4,088 ÷ 32,598. This also includes visits without a recorded view before the cart addition.
 
-- Monitor credit card spending and financial performance.
-- Identify high-performing card categories and customer segments.
-- Understand spending behavior across demographics and regions.
-- Evaluate activation, credit utilization, and delinquency rates.
-- Identify customer engagement and targeted marketing opportunities.
+Both measures require strictly increasing timestamps. The shopper can buy any product during the visit. To study whether a shopper bought the exact item they added, the analysis would also need to match `product_id`.
 
----
+<details>
+<summary><strong>How the original 84.4% gap differs from conversion</strong></summary>
 
-## Tech Stack
+[`sql_analytics.py`](sql_analytics.py) counts distinct session IDs for each action independently. These groups overlap.
 
-| Technology | Purpose |
-|---|---|
-| MS SQL Server | Database management and data integration |
-| SQL | Data validation, transformation, and business analysis |
-| Power Query | Data preparation and transformation |
-| Power BI | Interactive dashboards and business reporting |
-| DAX | Dynamic KPIs and calculated columns |
+| Event type | Event rows | Distinct session IDs |
+| --- | ---: | ---: |
+| Product view (`view`) | 318,623 | 141,478 |
+| Cart addition (`cart`) | 187,633 | 32,595 |
+| Cart removal (`remove_from_cart`) | 128,186 | 15,987 |
+| Purchase (`purchase`) | 42,551 | 5,091 |
 
----
+The original calculation was **(32,595 − 5,091) ÷ 32,595 ≈ 84.4%**. It compares the sizes of two groups. It cannot identify which shoppers purchased after adding to their carts.
 
-## Dataset Description
+The ordered query explains the difference by checking all 5,091 visits with purchases.
 
-The dataset consists of customer demographic information and aggregated credit card financial records, along with incremental datasets.
+| What happened in the purchase visit? | Visits |
+| --- | ---: |
+| At least one purchase followed a cart addition | 4,088 |
+| No cart addition was recorded | 978 |
+| All purchases occurred before the first cart addition | 23 |
+| The last purchase and first cart addition had the same timestamp | 2 |
+| **Total** | **5,091** |
 
-| Dataset | Records | Description |
-|---|---:|---|
-| Customer Data | 10,108 | Customer demographic information |
-| Credit Card Data | 10,108 | Financial and spending information |
-| Incremental Customer Data | 185 | Additional customer records |
-| Incremental Credit Card Data | 185 | Additional financial records |
+Only the first row qualifies for the cart-to-purchase calculation. The two tied visits have no reliable order at the available time resolution. The 42,551 purchase rows also cannot be treated as 42,551 orders because the sample has no order ID.
 
-### Customer Attributes
+</details>
 
-Customer ID, age, gender, income, occupation, education, marital status, geographical region, dependents, and customer satisfaction score.
+## 3. Which shoppers generate the most activity?
 
-### Financial Attributes
+A **behavioral cohort** groups users by what they did across all their sampled visits. The scripts apply the following rules from top to bottom and stop at the first match. Each user gets one label.
 
-Card category, credit limit, transaction amount, transaction count, annual fees, interest earned, utilization ratio, expenditure category, payment mode, activation status, and delinquency status.
+| Cohort used in the code | Rule | Users | User share | Interactions | Interaction share |
+| --- | --- | ---: | ---: | ---: | ---: |
+| High-Intent Buyers | At least one purchase | 4,986 | 4.3% | 156,539 | 23.1% |
+| Cart Abandoners | At least one cart addition and no purchase | 24,315 | 20.8% | 357,223 | 52.8% |
+| Window Shoppers | At least three views, no cart additions and no purchases | 11,479 | 9.8% | 68,551 | 10.1% |
+| Bouncers (Low Engagement) | At most two views, no cart additions and no purchases | 75,923 | 65.1% | 94,680 | 14.0% |
+| **Total** | **All observed users** | **116,703** | **100%** | **676,993** | **100%** |
 
-**Data granularity:** Each financial record contains aggregated customer-level transaction information rather than individual transaction-level records.
+An interaction is one recorded view, cart addition, cart removal or purchase. A cart removal contributes to activity but does not change the cohort rule. “Bouncers” is a custom label and does not measure the website's bounce rate.
 
----
+### What stands out?
 
-## Project Architecture
-
-```mermaid
-flowchart TD
-    A[Original CSV Datasets] --> C[MS SQL Server]
-    B[Incremental CSV Datasets] --> C
-    C --> D[Data Validation and Transformation]
-    D --> E[Relational Database]
-    E --> F[SQL Business Analysis]
-    E -. Proposed Data Connection .-> G[Power Query]
-    G --> H[Power BI Data Model]
-    H --> I[DAX Measures and KPIs]
-    I --> J[Transaction Dashboard]
-    I --> K[Customer Dashboard]
-    F --> L[Business Insights]
-    J --> L
-    K --> L
-```
-
----
-
-## Data Preparation
-
-The extended SQL implementation includes:
-
-- Missing value and duplicate checks.
-- Standardization of inconsistent column names.
-- Appropriate data type assignments.
-- Integration of original and incremental records.
-- Financial metric validation.
-- Customer segmentation based on demographic attributes.
-- Primary and foreign key constraints for data integrity.
-
----
-
-## Data Modelling
-
-The customer and credit card datasets are related through `Client_Num`.
-
-```mermaid
-erDiagram
-    CUSTOMER ||--|| CREDIT_CARD : Client_Num
-
-    CUSTOMER {
-        int Client_Num PK
-        int Customer_Age
-        string Gender
-        decimal Income
-        string Customer_Job
-        string State
-    }
-
-    CREDIT_CARD {
-        int Client_Num PK,FK
-        string Card_Category
-        decimal Credit_Limit
-        decimal Total_Trans_Amt
-        int Total_Trans_Ct
-        decimal Interest_Earned
-        decimal Annual_Fees
-    }
-```
-
-The one-to-one relationship is supported by the supplied dataset, which contains one record per customer in each table.
-
-This structure enables financial metrics to be analyzed across demographic and geographical segments.
-
----
-
-## SQL Analysis
-
-The SQL implementation extends the dashboard analysis through the following business questions:
-
-| Business Question | Analytical Approach |
-|---|---|
-| What is the overall financial performance? | KPI aggregation |
-| Which card categories generate the most spending? | Grouping and ranking |
-| How does performance change over time? | Weekly and quarterly analysis |
-| What is the week-on-week growth rate? | LAG window function |
-| Which customer segments contribute the most? | Joins and segmentation |
-| Which states generate the highest spending? | Geographical ranking |
-| What are the activation and delinquency rates? | Conditional aggregation |
-| How concentrated is customer spending? | Customer ranking and CTEs |
-
-### SQL Concepts
-
-`JOIN` · `GROUP BY` · `CASE WHEN` · `CTE` · `LAG()` · `Window Functions` · `Views` · `Primary Keys` · `Foreign Keys` · `Aggregate Functions`
-
----
-
-## Key Performance Indicators
-
-| KPI | Calculation |
-|---|---|
-| Total Customers | Distinct customer IDs |
-| Total Transactions | Sum of aggregated transaction counts |
-| Total Spending | Sum of transaction amounts |
-| Financial Income | Annual fees + interest earned |
-| Average Transaction Value | Total spending / transaction count |
-| Activation Rate | Activated accounts / total accounts |
-| Delinquency Rate | Delinquent accounts / total accounts |
-| Credit Utilization | Revolving balance / credit limit |
-| Customer Satisfaction | Average satisfaction score |
-
-### Illustrative DAX Measures
-
-```dax
-Total Spending =
-SUM(credit_card[Total_Trans_Amt])
-```
-
-```dax
-Total Transactions =
-SUM(credit_card[Total_Trans_Ct])
-```
-
-```dax
-Financial Income =
-SUM(credit_card[Annual_Fees]) +
-SUM(credit_card[Interest_Earned])
-```
-
-```dax
-Average Transaction Value =
-DIVIDE(
-    [Total Spending],
-    [Total Transactions],
-    0
-)
-```
-
-```dax
-Delinquency Rate =
-DIVIDE(
-    SUM(credit_card[Delinquent_Acc]),
-    COUNTROWS(credit_card),
-    0
-)
-```
-
-These measures illustrate the recommended KPI definitions using standardized column names.
-
----
-
-## Incremental Data Analysis
-
-| Performance Metric | Original Dataset | Updated Dataset |
-|---|---:|---:|
-| Customers | 10,108 | 10,293 |
-| Transactions | 655,651 | 667,234 |
-| Total Spending | 44,522,013 | 45,533,021 |
-| Interest Earned | 7,843,382.23 | 7,982,479.81 |
-| Annual Fees | 2,950,015 | 3,001,510 |
-| Financial Income | 10,793,397.23 | 10,983,989.81 |
-
-### Incremental Impact
-
-- Customers increased by approximately **1.83%**.
-- Transaction volume increased by approximately **1.77%**.
-- Total recorded spending increased by approximately **2.27%**.
-- Combined fee and interest income increased by approximately **1.77%**.
-
-The incremental dataset demonstrates how additional records can be incorporated into an existing analytical database.
-
-These percentages represent changes in dataset coverage, not necessarily organic business growth.
-
----
-
-## Business Recommendations
-
-| Observation | Recommended Action |
-|---|---|
-| High spending concentration in Blue cards | Strengthen engagement and explore suitable card upgrades |
-| Bills are a leading expenditure category | Explore bill-payment rewards and merchant partnerships |
-| Geographical concentration | Develop region-specific marketing campaigns |
-| Differences in customer spending behavior | Introduce personalized offers and loyalty programs |
-| Activation and delinquency indicators | Improve onboarding and monitor repayment risk |
-
----
-
-## Repository Structure
-
-```text
-CreditCardSpend-CustomerAnalysisDashboard/
-│
-├── Data/
-│   ├── Original customer dataset
-│   ├── Original credit card dataset
-│   ├── Incremental customer dataset
-│   └── Incremental credit card dataset
-│
-├── Dashboard./
-│   ├── Power BI report (.pbix)
-│   ├── CC_Customer_Dashboard.png
-│   └── CC_Transactions_Dashboard.png
-│
-├── SQL/
-│   ├── database_setup.sql
-│   └── financial_analysis.sql
-│
-└── README.md
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Microsoft SQL Server
-- SQL Server Management Studio (SSMS)
-- Microsoft Power BI Desktop
-
-### 1. Clone the Repository
+The “Cart Abandoners” group generated the most interactions in total. Its members averaged **14.69 interactions each** (357,223 ÷ 24,315), compared with **5.80** across all users. That is **2.53 times the sample average**. Buyers had the highest activity per user, averaging **31.40 interactions**.
+
+The label “Cart Abandoners” means **cart activity with no purchase observed in the sample**. A shopper might have bought in a visit that was never selected. These groups describe observed behavior across the five months. They do not measure monthly retention or prove purchase intent.
+
+**Validation.** The SQL and Pandas implementations agreed on the cohort and interaction count for every one of the 116,703 users. The regenerated Python export also matched the supplied [`user_segments.csv`](user_segments.csv). The user share for each cohort uses the number of distinct users as its denominator.
+
+## 4. How the data pipeline works
+
+| Step | File | What it does |
+| --- | --- | --- |
+| 1. Sample visits | [`data_pipeline.py`](data_pipeline.py) | Uses Pandas and NumPy to select session IDs separately from each monthly file, then combines their event rows. |
+| 2. Load and count | [`sql_analytics.py`](sql_analytics.py) | Loads the sampled CSV into the `events` table in `ecommerce_analytics.db` and counts distinct session IDs by event type. |
+| 3. Check event order | [`ordered_funnel.sql`](ordered_funnel.sql) | Finds the first view, the first cart addition after a view and the last purchase within each visit. It also checks cart conversion independently of views. |
+| 4. Group users in SQL | [`sql_cohorts.py`](sql_cohorts.py) | Uses common table expressions (CTEs) to calculate user totals, then applies `CASE WHEN` rules to assign cohorts. |
+| 5. Cross-check in Python | [`cohort_segmentation.py`](cohort_segmentation.py) | Creates a pivot table with one row per user and one column per action, applies the same rules and writes the user-level CSV. |
+
+<details>
+<summary><strong>Sampling method, monthly counts and data quality</strong></summary>
+
+The pipeline loads six columns from one monthly file at a time. It removes missing session IDs from the selection pool, randomly chooses up to 30,000 IDs without replacement and retains every row for those IDs within that file. This keeps actions from the same visit together more reliably than sampling individual events.
+
+| Month | Selected session IDs | Event rows |
+| --- | ---: | ---: |
+| October 2019 | 30,000 | 140,605 |
+| November 2019 | 30,000 | 147,998 |
+| December 2019 | 30,000 | 127,679 |
+| January 2020 | 30,000 | 130,553 |
+| February 2020 | 30,000 | 130,158 |
+| **Total** | **150,000 selections** | **676,993** |
+
+Twenty-three IDs appear in two months. Counting each ID once across the full sample gives **149,977 unique session IDs**.
+
+- **Coverage.** Equal monthly targets can overrepresent quieter months. Visits crossing a month boundary may be incomplete. Results describe the sample.
+- **Reproducibility.** The sampling script has no fixed random seed. Use the included archive to reproduce the figures above.
+- **Memory.** Pandas reads the selected columns for a full month at a time. The script deletes each full monthly DataFrame and calls `gc.collect()` after filtering. It keeps the monthly samples in memory until it combines them.
+- **Missing data.** All timestamps, action types, product IDs, user IDs and session IDs are present. The `category_code` field is empty in 98.3% of rows, limiting category comparisons.
+- **Repeated rows.** There are 35,312 rows identical to an earlier row across the six exported fields. The analysis keeps them because those fields cannot distinguish repeated actions from duplicated logging. Interaction counts may be sensitive to this choice.
+
+</details>
+
+## 5. How to reproduce the results
+
+Use Python 3 with Pandas and NumPy. The run was checked with Pandas 2.2.3 and NumPy 2.3.5. Python includes the `sqlite3` module. The ordered query uses SQLite window functions.
+
+### Use the included sample
+
+Open a terminal in a fresh copy of the project folder. Run the following commands in order. On Windows, use `py` in place of `python` if needed.
 
 ```bash
-git clone https://github.com/rishabhshukla192/CreditCardSpend-CustomerAnalysisDashboard.git
+python -m pip install pandas numpy
+python -m zipfile -e stratified_funnel_data.zip .
+python sql_analytics.py
+python sql_cohorts.py
+python cohort_segmentation.py
 ```
 
-### 2. Configure the Database
+The second command extracts [`stratified_funnel_data.zip`](stratified_funnel_data.zip). The first SQL script creates or replaces the local `events` table, and the final Python script overwrites `user_segments.csv`. Keep a copy of any local edits before rerunning.
 
-- Open SQL Server Management Studio.
-- Connect to your SQL Server instance.
-- Execute `SQL/database_setup.sql`.
+To display the time-ordered funnel, run the following command after creating the database. You can also open the database in a SQLite client and run `ordered_funnel.sql` directly.
 
-The setup script contains the supplied records and is designed to create the database, tables, relationships, and integrated datasets.
+```bash
+python -c "import sqlite3, pandas as pd; db=sqlite3.connect('file:ecommerce_analytics.db?mode=ro', uri=True); print(pd.read_sql_query(open('ordered_funnel.sql', encoding='utf-8').read(), db).to_string(index=False))"
+```
 
-### 3. Execute SQL Analysis
+### Optional · Generate a new sample
 
-Open and execute `SQL/financial_analysis.sql` to explore financial KPIs, customer segmentation, spending trends, and account risk indicators.
+The five original monthly files are separate from the repository. Place `2019-Oct.csv`, `2019-Nov.csv`, `2019-Dec.csv`, `2020-Jan.csv` and `2020-Feb.csv` beside the scripts. Run `python data_pipeline.py` **in place of the ZIP extraction command**, then run the analysis scripts. Expect different counts after resampling.
 
-### 4. Explore the Power BI Dashboard
+## 6. What should the product team test?
 
-- Open the `.pbix` file from the `Dashboard.` folder.
-- Explore both interactive dashboard pages.
-- Configure the SQL Server data connection if required.
-- Validate table relationships and column mappings before refreshing with the updated dataset.
+The dataset contains no checkout-step events, payment errors, discount costs or profit figures. The following experiments require additional tracking.
 
----
+| Design choice | Simplified guest checkout | Reminder with a discount |
+| --- | --- | --- |
+| Question | If sign-in or lengthy forms cause delays, would a shorter checkout help? | Does a discount generate enough extra purchases to cover its cost? |
+| Eligible users | Shoppers reaching the relevant checkout step | Opted-in shoppers with an active cart, no completed purchase and over two hours of inactivity |
+| Control group | Current checkout | Reminder without a discount |
+| Test group | Guest checkout with fewer required fields | Identical reminder with 10% off |
+| Primary outcome | Percentage of eligible users who complete a purchase | Contribution profit per eligible user after discounts and variable costs |
+| Other measures to watch | Payment failures, cancellations and refunds | Purchase rate, order value and unsubscribes |
 
-## Limitations
+First, track checkout starts, account prompts, form errors and payment outcomes to identify friction. For either test, randomly assign users, keep their assignment consistent across visits and define the measurement window before launch. The two-hour delay and 10% offer are starting hypotheses. A third group receiving no reminder would help separate the effect of the message from the effect of the discount.
 
-- The data contains aggregated financial records rather than individual transactions.
-- The dashboard previews represent the original dataset, whereas the extended SQL analysis includes incremental records.
-- The original dashboard combines transaction amounts, fees, and interest under its revenue metric. Customer spending is not bank revenue, so the SQL analysis separates spending from fee and interest income.
-- Complete profitability cannot be calculated without operating costs, funding costs, rewards, and credit losses.
-- The extended SQL scripts and refreshed Power BI connection require validation in a live SQL Server environment.
+## 7. Planned Power BI dashboard
 
----
+The proposed dashboard would show the ordered funnel, compare each cohort's user share with its interaction share, and display sample coverage by month. Each conversion measure would show its denominator so readers can distinguish all cart visits from visits that progressed through a view first.
 
-## Future Scope
-
-- Automated ETL and scheduled dashboard refresh.
-- Customer churn prediction using machine learning.
-- RFM-based customer segmentation.
-- Credit risk classification.
-- Spending forecasting using time-series models.
-- Advanced customer lifetime value analysis.
-
----
-
- 
-
----
-
-## Author
-
-**Rishabh Shukla**
-
-Indian Institute of Technology (Indian School of Mines), Dhanbad
-
-[GitHub](https://github.com/rishabhshukla192)
+The repository includes the event sample, the user-level export and the analysis code. The Power BI report file is still planned.
